@@ -29,6 +29,7 @@ import {
   fetchProfiles,
   fetchStudents
 } from './services/attendifyService';
+import { isSupabaseConfigured, supabase } from './services/supabaseClient';
 import { handleDatabaseError } from './utils/errorHandler';
 
 const SESSION_KEY = 'attendify_auth_session_v2';
@@ -77,8 +78,22 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    void reloadAllData();
+    const bootstrap = async () => {
+      if (isSupabaseConfigured && supabase) {
+        await supabase.auth.getSession();
+      }
+      await reloadAllData();
+    };
+    void bootstrap();
   }, []);
+
+  useEffect(() => {
+    if (session) {
+      void reloadAllData();
+    }
+    // reload whenever a new session is established so RLS-scoped data is fetched with its token
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
 
   const handleAuthenticated = (newSession: AuthSession) => {
     setSession(newSession);
@@ -87,6 +102,9 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    if (isSupabaseConfigured && supabase) {
+      void supabase.auth.signOut();
+    }
     setSession(null);
     localStorage.removeItem(SESSION_KEY);
     setCurrentPage('login');

@@ -190,3 +190,24 @@ CREATE POLICY "records_admin_delete"
 CREATE POLICY "qr_attempts_admin_select"
     ON public.qr_login_attempts FOR SELECT
     USING (public.get_user_role() = 'admin');
+
+-- 7. Role privileges (grants make tables reachable; RLS still restricts the rows)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+
+-- Anonymous clients may query these tables; RLS returns only what each policy allows.
+GRANT SELECT ON public.students TO anon;
+GRANT SELECT ON public.profiles TO anon;
+GRANT SELECT ON public.courses TO anon;
+GRANT SELECT ON public.attendance_sessions TO anon;
+GRANT SELECT ON public.attendance_records TO anon;
+
+-- Signed-in staff: RLS policies decide which rows they may read or write.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.students TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.courses TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.attendance_sessions TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.attendance_records TO authenticated;
+GRANT SELECT ON public.qr_login_attempts TO authenticated;
+
+GRANT EXECUTE ON FUNCTION public.get_user_role() TO anon, authenticated;
+
