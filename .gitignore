@@ -5,3 +5,8 @@ dist/
 .env.*.local
 tsconfig.tsbuildinfo
 .DS_Store
+
+supabase/.temp/
+.vercel/
+.vercel
+.env*.local
