@@ -9,11 +9,18 @@ import {
   QrCode,
   Search,
   Trash2,
+  Wand2,
   XCircle
 } from 'lucide-react';
 import { AuthSession, SortDirection, Student } from '../types/attendify';
 import { bubbleSortStudents } from '../utils/bubbleSort';
-import { addStudent, deleteStudent, updateStudent } from '../services/attendifyService';
+import {
+  addStudent,
+  autoRegisterAllKtm,
+  deleteStudent,
+  registerKtmQr,
+  updateStudent
+} from '../services/attendifyService';
 import { handleDatabaseError } from '../utils/errorHandler';
 
 interface StudentsViewProps {
@@ -48,6 +55,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [formActive, setFormActive] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isBulkBusy, setIsBulkBusy] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+
+  const DEFAULT_BULK_PIN = '123123';
 
   // Filter students by search term and QR status
   const filteredStudents = useMemo(() => {
@@ -109,13 +120,23 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           is_active: formActive
         });
       } else {
-        await addStudent({
+        const created = await addStudent({
           nim: formNim,
           full_name: formName,
           email: formEmail || null,
           study_program: formProdi || null,
           class_name: formClass || null
         });
+        try {
+          await registerKtmQr(created.id, created.nim, DEFAULT_BULK_PIN);
+          setBulkMessage(
+            `Mahasiswa ${created.full_name} ditambahkan dan KTM otomatis terdaftar (PIN awal ${DEFAULT_BULK_PIN}).`
+          );
+        } catch (autoError) {
+          setBulkMessage(
+            `Mahasiswa ${created.full_name} ditambahkan, tetapi registrasi KTM otomatis gagal: ${handleDatabaseError(autoError, 'mendaftarkan KTM')}`
+          );
+        }
       }
       await onRefreshStudents();
       setIsModalOpen(false);
@@ -141,6 +162,36 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     }
   };
 
+  const handleAutoRegister = async () => {
+    const pending = students.filter((s) => !s.qr_code_hash);
+    setBulkMessage(null);
+    if (pending.length === 0) {
+      setBulkMessage('Semua mahasiswa sudah memiliki QR KTM terdaftar.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Daftarkan QR KTM otomatis untuk ${pending.length} mahasiswa yang belum terdaftar?\n\n` +
+        `Payload QR: NIM mahasiswa\nPIN default: ${DEFAULT_BULK_PIN}\n\n` +
+        'Mahasiswa yang sudah terdaftar tidak diubah.'
+    );
+    if (!confirmed) return;
+
+    setIsBulkBusy(true);
+    try {
+      const result = await autoRegisterAllKtm(DEFAULT_BULK_PIN);
+      await onRefreshStudents();
+      setBulkMessage(
+        `Selesai. Terdaftar: ${result.registered}, dilewati: ${result.skipped}, gagal: ${result.failed}. ` +
+          `PIN awal: ${DEFAULT_BULK_PIN}.`
+      );
+    } catch (err) {
+      setBulkMessage(handleDatabaseError(err, 'mendaftarkan KTM massal'));
+    } finally {
+      setIsBulkBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header bar */}
@@ -153,12 +204,33 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             </p>
           </div>
           {isAdmin && (
-            <button type="button" onClick={openAddModal} className="btn btn--ink">
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Tambah Mahasiswa</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAutoRegister}
+                disabled={isBulkBusy}
+                className="btn btn--card"
+                title="Daftarkan QR KTM otomatis untuk semua mahasiswa yang belum terdaftar"
+              >
+                <Wand2 className="w-4 h-4" aria-hidden="true" />
+                <span>{isBulkBusy ? 'Memproses...' : 'Daftar KTM Otomatis'}</span>
+              </button>
+              <button type="button" onClick={openAddModal} className="btn btn--ink">
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Tambah Mahasiswa</span>
+              </button>
+            </div>
           )}
         </div>
+
+        {bulkMessage && (
+          <div
+            role="status"
+            className="p-3 rounded-input border border-rule bg-paper-2 text-xs text-ink font-medium"
+          >
+            {bulkMessage}
+          </div>
+        )}
 
         {/* Search, Filter, & Sorting controls */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">

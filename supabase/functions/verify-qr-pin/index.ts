@@ -125,6 +125,39 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // Link the caller's (anonymous) Supabase session to this student so RLS lets
+    // the authenticated student read only their own rows after login.
+    let profileId: string | null = student.profile_id ?? null;
+    const authHeader = req.headers.get('Authorization') ?? '';
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (token) {
+      try {
+        const { data: userData } = await adminClient.auth.getUser(token);
+        const uid = userData?.user?.id;
+        if (uid) {
+          await adminClient.from('profiles').upsert(
+            {
+              id: uid,
+              full_name: student.full_name,
+              email: `${uid}@student.attendify.local`,
+              role: 'student'
+            },
+            { onConflict: 'id' }
+          );
+          await adminClient
+            .from('students')
+            .update({ profile_id: uid })
+            .eq('id', student.id);
+          profileId = uid;
+        }
+      } catch (linkError) {
+        console.error(
+          'link student session failed:',
+          linkError instanceof Error ? linkError.message : 'Unknown error'
+        );
+      }
+    }
+
     await adminClient.from('qr_login_attempts').insert({
       student_id: student.id,
       success: true,
@@ -139,7 +172,8 @@ Deno.serve(async (req: Request) => {
           nim: student.nim,
           full_name: student.full_name,
           study_program: student.study_program,
-          class_name: student.class_name
+          class_name: student.class_name,
+          profile_id: profileId
         }
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

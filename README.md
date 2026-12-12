@@ -15,6 +15,7 @@ Attendify adalah aplikasi web manajemen absensi perkuliahan berbasis verifikasi 
 
 2. **Manajemen Mahasiswa & Data Awal:**
    - 29 data mahasiswa awal terdaftar sesuai daftar UTS (dengan NIM unik 12 digit).
+   - Registrasi KTM massal otomatis: satu klik untuk semua mahasiswa yang belum terdaftar (payload QR = NIM, PIN awal `123123`), dan mahasiswa baru otomatis langsung terdaftar saat ditambahkan.
    - Fitur Registrasi, Registrasi Ulang, dan Deaktivasi QR KTM.
    - Reset PIN pribadi mahasiswa.
 
@@ -48,7 +49,8 @@ Attendify adalah aplikasi web manajemen absensi perkuliahan berbasis verifikasi 
 buita/
 ├── supabase/
 │   ├── migrations/
-│   │   └── 20261212000001_attendify_schema.sql  # Schema PostgreSQL + RLS
+│   │   ├── 20261212000001_attendify_schema.sql  # Schema PostgreSQL + RLS + GRANT
+│   │   └── 20261212000002_verify_qr_pin_rpc.sql # RPC verifikasi QR + PIN
 │   ├── seed.sql                                  # 29 Mahasiswa awal (Idempotent)
 │   └── functions/
 │       └── verify-qr-pin/                        # Supabase Edge Function
@@ -90,14 +92,28 @@ Buka browser pada alamat `http://localhost:5173`.
 ### C. Menghubungkan Supabase (Opsional / Produksi)
 1. Buat project baru pada [Supabase](https://supabase.com).
 2. Buka menu **SQL Editor** pada dashboard Supabase.
-3. Jalankan isi file `supabase/migrations/20261212000001_attendify_schema.sql`.
+3. Jalankan berurutan di SQL Editor:
+   - `supabase/migrations/20261212000001_attendify_schema.sql` (skema + RLS + GRANT)
+   - `supabase/migrations/20261212000002_verify_qr_pin_rpc.sql` (RPC verifikasi QR + PIN)
 4. Jalankan isi file `supabase/seed.sql` untuk memasukkan 29 data mahasiswa awal.
 5. Salin Project URL dan Anon Key ke file `.env`:
    ```env
    VITE_SUPABASE_URL=https://your-project-id.supabase.co
    VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
    ```
-6. Bila kredensial Supabase belum diisi, aplikasi **otomatis berjalan dalam mode penyimpanan lokal yang telah memuat 29 data mahasiswa secara lengkap**.
+6. Pastikan **blok GRANT** pada bagian akhir migrasi skema sudah ikut tereksekusi. Tanpa ini role `authenticated` gagal membaca tabel (`42501 permission denied`).
+7. Aktifkan **Anonymous sign-ins** (Authentication → Sign In / Providers → Anonymous) agar mahasiswa dapat login QR + PIN dan membaca datanya sendiri.
+8. Verifikasi mahasiswa dilakukan oleh RPC `verify_qr_pin` (migrasi #2), jadi Edge Function tidak wajib di-deploy. Folder `supabase/functions/verify-qr-pin` disimpan sebagai alternatif.
+9. Bila kredensial Supabase belum diisi, aplikasi **otomatis berjalan dalam mode penyimpanan lokal yang telah memuat 29 data mahasiswa secara lengkap**.
+
+### D. Mengakses dari HP saat Development
+```bash
+npm run dev:host
+```
+Lalu buka `http://<IP-LAN-laptop>:5173` di HP (Wi-Fi sama) dan izinkan Node.js pada Windows Firewall. Catatan: kamera hanya aktif pada **HTTPS atau localhost**; akses lewat IP `http://` tidak bisa memakai kamera (gunakan kolom payload manual). Untuk menguji kamera di HP tanpa deploy, buat tunnel HTTPS:
+```bash
+npx cloudflared tunnel --url http://localhost:5173
+```
 
 ---
 

@@ -365,6 +365,70 @@ export async function registerKtmQr(
 }
 
 /**
+ * Mendaftarkan QR KTM secara massal untuk semua mahasiswa yang belum terdaftar.
+ * Payload QR memakai NIM mahasiswa dan PIN default yang diberikan, sehingga
+ * administrator tidak perlu mendaftarkan satu per satu.
+ *
+ * @param defaultPin - PIN 6 digit yang dipakai mahasiswa yang baru didaftarkan.
+ * @returns Statistik jumlah terdaftar, dilewati, dan gagal.
+ */
+export async function autoRegisterAllKtm(defaultPin: string): Promise<{
+  registered: number;
+  skipped: number;
+  failed: number;
+}> {
+  try {
+    if (!validatePin(defaultPin)) {
+      throw new AppError('PIN default harus terdiri dari tepat 6 digit angka.', 'INVALID_PIN');
+    }
+
+    const students = await fetchStudents();
+    const pending = students.filter((s) => !s.qr_code_hash);
+    const skipped = students.length - pending.length;
+    const now = new Date().toISOString();
+    let registered = 0;
+    let failed = 0;
+
+    if (isSupabaseConfigured && supabase) {
+      for (const student of pending) {
+        const qrHash = await hashQrPayload(student.nim);
+        const pinHash = await hashStudentPin(student.nim, defaultPin);
+        const { error } = await supabase
+          .from('students')
+          .update({
+            qr_code_hash: qrHash,
+            qr_registered_at: now,
+            pin_hash: pinHash
+          })
+          .eq('id', student.id);
+        if (error) {
+          failed += 1;
+        } else {
+          registered += 1;
+        }
+      }
+      return { registered, skipped, failed };
+    }
+
+    const store = readLocalStore();
+    for (const student of store.students) {
+      if (student.qr_code_hash) continue;
+      const qrHash = await hashQrPayload(student.nim);
+      const pinHash = await hashStudentPin(student.nim, defaultPin);
+      student.qr_code_hash = qrHash;
+      student.qr_registered_at = now;
+      student.pin_hash = pinHash;
+      student.updated_at = now;
+      registered += 1;
+    }
+    writeLocalStore(store);
+    return { registered, skipped, failed: 0 };
+  } catch (err) {
+    throw new AppError(handleDatabaseError(err, 'mendaftarkan KTM massal'));
+  }
+}
+
+/**
  * Menonaktifkan QR KTM yang terhubung ke mahasiswa sehingga tidak dapat dipakai login lagi.
  *
  * @param studentId - UUID mahasiswa.
@@ -460,16 +524,23 @@ export async function verifyKtmQr(rawQrPayload: string): Promise<Student> {
     const qrHash = await hashQrPayload(rawQrPayload);
 
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.functions.invoke('verify-qr-pin', {
-        body: { step: 'verify_qr', qr_hash: qrHash }
+      const { data, error } = await supabase.rpc('verify_qr_pin', {
+        p_step: 'verify_qr',
+        p_qr_hash: qrHash
       });
-      if (error || !data?.verified) {
+      if (error) throw error;
+      const result = data as {
+        error?: string;
+        verified?: boolean;
+        student?: Student;
+      } | null;
+      if (!result?.verified) {
         throw new AppError(
-          data?.error ?? 'QR KTM tidak terdaftar. Silakan hubungi administrator.',
+          result?.error ?? 'QR KTM tidak terdaftar. Silakan hubungi administrator.',
           'QR_NOT_REGISTERED'
         );
       }
-      return data.student as Student;
+      return result.student as Student;
     }
 
     const store = readLocalStore();
@@ -519,16 +590,24 @@ export async function verifyStudentPin(
     const qrHash = await hashQrPayload(rawQrPayload);
 
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.functions.invoke('verify-qr-pin', {
-        body: { step: 'verify_pin', qr_hash: qrHash, pin }
+      const { data, error } = await supabase.rpc('verify_qr_pin', {
+        p_step: 'verify_pin',
+        p_qr_hash: qrHash,
+        p_pin: pin
       });
-      if (error || !data?.authenticated) {
+      if (error) throw error;
+      const result = data as {
+        error?: string;
+        authenticated?: boolean;
+        student?: Student;
+      } | null;
+      if (!result?.authenticated) {
         throw new AppError(
-          data?.error ?? 'PIN yang Anda masukkan tidak sesuai.',
+          result?.error ?? 'PIN yang Anda masukkan tidak sesuai.',
           'PIN_MISMATCH'
         );
       }
-      return data.student as Student;
+      return result.student as Student;
     }
 
     const store = readLocalStore();

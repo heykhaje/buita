@@ -74,6 +74,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated }) => {
 
     setIsBusy(true);
     try {
+      if (isSupabaseConfigured && supabase) {
+        await supabase.auth.signOut();
+        const { error: anonError } = await supabase.auth.signInAnonymously();
+        if (anonError) {
+          throw new Error(
+            anonError.message.includes('disabled')
+              ? 'Login mahasiswa belum diaktifkan di Supabase: nyalakan Anonymous sign-ins pada Authentication → Providers.'
+              : `Gagal membuat sesi mahasiswa: ${anonError.message}`
+          );
+        }
+      }
       const verifiedStudent = await verifyStudentPin(pendingStudent.id, pendingRawQr, pin);
       const studentProfile: Profile = {
         id: verifiedStudent.profile_id ?? verifiedStudent.id,
